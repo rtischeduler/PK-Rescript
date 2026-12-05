@@ -200,9 +200,37 @@ local function saveAndSetWalkSpeed(state, humanoid, newSpeed)
 		state.savedWalkSpeed = (currentSpeed > 0) and currentSpeed or 16
 	end
 	humanoid.WalkSpeed = newSpeed
+
+	-- MOVE LOCK: the client Animate script re-applies walk/sprint speed every frame, so a server-side
+	-- WalkSpeed of 0 alone does not stop movement. The MoveLock attribute makes the client hold speed at 0.
+	-- The lock is released early once the attack animation nears its end (85%), or sooner by restoreWalkSpeed.
+	local lockChar = humanoid.Parent
+	if lockChar then
+		state.moveLockGen = (state.moveLockGen or 0) + 1
+		local lockGen = state.moveLockGen
+		if newSpeed <= 0 then
+			lockChar:SetAttribute("MoveLock", true)
+			task.spawn(function()
+				task.wait(0.05)
+				local track = state.attackTrack
+				if not track or track.Looped or track.Length <= 0 then return end
+				local releaseAt = track.Length * 0.85
+				while state.moveLockGen == lockGen and lockChar.Parent and track.IsPlaying and track.TimePosition < releaseAt do
+					task.wait()
+				end
+				if state.moveLockGen == lockGen and lockChar.Parent and track.TimePosition >= releaseAt then
+					lockChar:SetAttribute("MoveLock", false)
+				end
+			end)
+		else
+			lockChar:SetAttribute("MoveLock", false)
+		end
+	end
 end
 
 local function restoreWalkSpeed(state, character)
+	state.moveLockGen = (state.moveLockGen or 0) + 1
+	if character then character:SetAttribute("MoveLock", false) end
 	if state.savedWalkSpeed ~= nil then
 		local hum = character:FindFirstChildOfClass("Humanoid")
 		if hum then
@@ -411,6 +439,7 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 		state.isBusy = true
 		state.isBlocking = false
 		state.isRoaring = true
+		character:SetAttribute("Roaring", true) -- client Animate locks all movement while this is set
 		stopTrack(state.attackTrack)
 		stopTrack(state.blockTrack)
 		state.attackTrack = nil
@@ -502,6 +531,7 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 			state.isBusy = false
 			if AttackEndEvent then AttackEndEvent:FireClient(player, Type) end
 			state.isRoaring = false
+			if character then character:SetAttribute("Roaring", false) end
 			if HitEffectEvent then
 				HitEffectEvent:FireClient(player, "RoarShakeEnd")
 			end
@@ -745,6 +775,7 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 		if hrp and humanoid then
 			local originalWalkSpeed = humanoid.WalkSpeed
 			humanoid.WalkSpeed = 0
+			character:SetAttribute("MoveLock", true) -- client Animate holds speed at 0 (walk lock until the dash)
 
 			task.delay(SP1_START_DELAY, function()
 				if not character or not hrp or not hrp.Parent then return end
@@ -777,6 +808,8 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 					return nil
 				end
 
+				-- Fast-paced dash footsteps (sound + step effect), handled by MaterialFootstep
+				character:SetAttribute("DashStepInterval", 0.18)
 				local groundOffset = 3.5
 				local startGround = raycastGroundIgnoreTransparent(hrp.Position, 100, rayParams)
 				if startGround then
@@ -828,6 +861,10 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 						hrp.Anchored = false
 						hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
 						hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+					end
+					if character then
+						character:SetAttribute("DashStepInterval", nil)
+						character:SetAttribute("MoveLock", false)
 					end
 					state.isBusy = false
 					if AttackEndEvent then AttackEndEvent:FireClient(player, Type) end

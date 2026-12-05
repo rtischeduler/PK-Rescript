@@ -198,7 +198,7 @@ local footState = {}
 local function setupFoot(foot, groundEmitter, waterEmitter)
 	footState[foot] = {
 		prevY = nil,
-		prevDelta = 0,
+		prevVel = 0,
 		phase = "air",           -- "air" or "grounded"
 		groundEmitter = groundEmitter,
 		waterEmitter = waterEmitter,
@@ -215,14 +215,64 @@ local function disableParticles(state)
 	if state.waterEmitter then state.waterEmitter.Enabled = false end
 end
 
-local MIN_PARTICLE_DURATION = 0.4  -- particles stay visible for at least this long after landing
+local MIN_PARTICLE_DURATION = 0.25 -- particles stay visible at least this long after landing (does NOT delay lift detection)
 local GROUND_PROXIMITY_MARGIN = 3.0 -- extra studs beyond foot half-height to count as "touching ground"
-local DESCEND_THRESHOLD = -0.03     -- how fast (studs/frame) the foot must be falling to register a landing
-local LIFT_THRESHOLD = 0.05         -- how fast (studs/frame) the foot must be rising to register a lift
+-- STEP DETECTION (height + flatness based)
+-- A step only counts when the foot was clearly LIFTED first (peak height above the ground exceeded
+-- LIFT_HEIGHT_FACTOR * foot height) and then comes back down FLAT onto the ground (close to the ground,
+-- almost no vertical speed). A foot that merely drags along the ground never lifts, so it can't retrigger.
+local PLANT_HEIGHT_FACTOR = 0.12  -- foot counts as planted when its underside is within this * foot height of the ground
+local PLANT_HEIGHT_MIN = 0.4      -- ...but never less than this many studs
+local LIFT_HEIGHT_FACTOR = 0.3    -- foot must have risen at least this * foot height since the last step
+local LIFT_HEIGHT_MIN = 0.9       -- ...and never less than this many studs
+local FLAT_VERTICAL_SPEED = 3     -- studs/s: max vertical speed for the foot to count as flat on the ground
+local RELEASE_FACTOR = 2          -- foot leaves "grounded" once it rises above plant height * this (hysteresis)
+local MIN_STEP_INTERVAL = 0.28    -- per-foot minimum time between two steps
+local MOVING_SPEED = 2            -- horizontal studs/s that counts as moving even if MoveDirection is zero
 
--- Main loop - tracks each foot's Y position to detect contact/lift via state machine
+-- Cancels-safe particle shut-off: a newer step cancels a pending shut-off for that foot
+local function scheduleParticlesOff(state, delaySeconds)
+	state.offToken = (state.offToken or 0) + 1
+	local token = state.offToken
+	if delaySeconds <= 0 then
+		disableParticles(state)
+		return
+	end
+	task.delay(delaySeconds, function()
+		if state.offToken == token then
+			disableParticles(state)
+		end
+	end)
+end
+
+-- A foot has hit the ground: sound + step effect
+local function registerStep(state, material, now)
+	state.phase = "grounded"
+	state.particleEnableTime = now
+	state.lastStepTime = now
+	state.offToken = (state.offToken or 0) + 1 -- cancel pending shut-off
+
+	playFootstep(material)
+
+	if material == Enum.Material.Water then
+		if state.groundEmitter then state.groundEmitter.Enabled = false end
+		if state.waterEmitter then state.waterEmitter.Enabled = true end
+	else
+		if state.waterEmitter then state.waterEmitter.Enabled = false end
+		if state.groundEmitter then state.groundEmitter.Enabled = true end
+	end
+end
+
+-- DASH STEPPING: attacks that move the kaiju without walking (e.g. MV Godzilla's Z dash) set the
+-- "DashStepInterval" attribute (seconds between steps). While set, feet alternate on a fast fixed
+-- cadence with the normal step sound + step effect, since the animation-based detection can't follow
+-- an anchored/teleporting body.
+local dashNextStep = 0
+local dashLeftNext = true
+
+-- Main loop - tracks each foot's vertical velocity to detect contact/lift via state machine
 local connection
-connection = RunService.Heartbeat:Connect(function()
+connection = RunService.Heartbeat:Connect(function(dt)
 	-- Clean up if character is dead
 	if humanoid.Health <= 0 then
 		for _, state in pairs(footState) do
@@ -232,8 +282,42 @@ connection = RunService.Heartbeat:Connect(function()
 		return
 	end
 
-	local isMoving = humanoid.MoveDirection.Magnitude > 0
 	local now = tick()
+
+	-- Dash stepping override
+	local dashInterval = character:GetAttribute("DashStepInterval")
+	if dashInterval and dashInterval > 0 then
+		if now >= dashNextStep then
+			dashNextStep = now + dashInterval
+			local foot = dashLeftNext and leftFoot or rightFoot
+			local otherFoot = dashLeftNext and rightFoot or leftFoot
+			dashLeftNext = not dashLeftNext
+
+			local state = footState[foot]
+			local otherState = footState[otherFoot]
+			if state then
+				local material = castFootToGround(foot)
+				registerStep(state, material, now)
+				scheduleParticlesOff(state, dashInterval * 1.6)
+			end
+			if otherState then
+				otherState.phase = "air"
+			end
+		end
+		for foot, state in pairs(footState) do
+			if foot and foot.Parent then
+				state.prevY = foot.Position.Y
+				state.prevVel = 0
+			end
+		end
+		return
+	end
+	dashNextStep = 0
+
+	local hv = hrp.AssemblyLinearVelocity
+	local horizontalSpeed = Vector3.new(hv.X, 0, hv.Z).Magnitude
+	local locked = character:GetAttribute("MoveLock") or character:GetAttribute("Roaring")
+	local isMoving = not locked and (humanoid.MoveDirection.Magnitude > 0 or horizontalSpeed > MOVING_SPEED)
 
 	for foot, state in pairs(footState) do
 		-- Skip if foot no longer exists
@@ -243,51 +327,50 @@ connection = RunService.Heartbeat:Connect(function()
 
 		local currentY = foot.Position.Y
 
-		-- When not moving, disable all particles and reset to air state
+		-- When not moving, shut particles off (respecting minimum visibility) and reset to air state
 		if not isMoving then
 			if state.phase == "grounded" then
-				disableParticles(state)
+				scheduleParticlesOff(state, MIN_PARTICLE_DURATION - (now - state.particleEnableTime))
 				state.phase = "air"
 			end
+			state.peakGap = 0 -- standing still: require a real lift before the next step
 			state.prevY = currentY
-			state.prevDelta = 0
+			state.prevVel = 0
 			continue
 		end
 
-		if state.prevY then
-			local delta = currentY - state.prevY
+		if state.prevY and dt > 0 then
+			local vel = (currentY - state.prevY) / dt
 
-			-- LANDING: foot was descending, now flat/ascending, and we're in "air" phase
-			if state.phase == "air" and state.prevDelta < DESCEND_THRESHOLD and delta >= -0.01 then
-				-- Check if the foot is actually close to the ground
-				local material, groundDistance = castFootToGround(foot)
-				local footReach = foot.Size.Y / 2 + GROUND_PROXIMITY_MARGIN
+			-- Height of the foot's underside above the ground below it
+			local material, groundDistance = castFootToGround(foot)
+			local gap = math.max(0, groundDistance - foot.Size.Y / 2)
+			local plantHeight = math.max(PLANT_HEIGHT_MIN, foot.Size.Y * PLANT_HEIGHT_FACTOR)
+			local liftHeight = math.max(LIFT_HEIGHT_MIN, foot.Size.Y * LIFT_HEIGHT_FACTOR)
 
-				if groundDistance <= footReach then
-					state.phase = "grounded"
-					state.particleEnableTime = now
+			if state.phase == "air" then
+				-- Remember how high the foot has been since the last step
+				if gap > (state.peakGap or 0) then state.peakGap = gap end
 
-					-- Play footstep sound
-					playFootstep(material)
+				-- LANDING: foot was lifted, is now flat on the ground (low + not moving vertically)
+				if (state.peakGap or 0) >= liftHeight
+					and gap <= plantHeight
+					and math.abs(vel) <= FLAT_VERTICAL_SPEED
+					and (now - (state.lastStepTime or 0)) >= MIN_STEP_INTERVAL then
+					registerStep(state, material, now)
+					state.peakGap = 0
+				end
 
-					-- Enable appropriate particles based on surface type
-					if material == Enum.Material.Water then
-						if state.groundEmitter then state.groundEmitter.Enabled = false end
-						if state.waterEmitter then state.waterEmitter.Enabled = true end
-					else
-						if state.waterEmitter then state.waterEmitter.Enabled = false end
-						if state.groundEmitter then state.groundEmitter.Enabled = true end
-					end
+			elseif state.phase == "grounded" then
+				-- LIFT: foot has left the ground (hysteresis so a dragging foot doesn't flutter)
+				if gap > plantHeight * RELEASE_FACTOR then
+					state.phase = "air"
+					state.peakGap = gap
+					scheduleParticlesOff(state, MIN_PARTICLE_DURATION - (now - state.particleEnableTime))
 				end
 			end
 
-			-- LIFT: foot is clearly rising and we're in "grounded" phase
-			if state.phase == "grounded" and delta > LIFT_THRESHOLD and (now - state.particleEnableTime) >= MIN_PARTICLE_DURATION then
-				state.phase = "air"
-				disableParticles(state)
-			end
-
-			state.prevDelta = delta
+			state.prevVel = vel
 		end
 
 		state.prevY = currentY

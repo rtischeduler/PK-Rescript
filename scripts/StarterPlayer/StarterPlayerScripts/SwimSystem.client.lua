@@ -423,6 +423,7 @@ local function setupCharacter(character)
 			else
 				savedWalkSpeed = humanoid.WalkSpeed
 			end
+			if not savedWalkSpeed or savedWalkSpeed <= 0 then savedWalkSpeed = baseSpeed end -- never save a locked/zero speed
 			humanoid.WalkSpeed = savedWalkSpeed
 
 			-- Disable default Animate script so it doesn't override swim animations
@@ -522,9 +523,12 @@ local function setupCharacter(character)
 
 			-- Restore WalkSpeed to saved base BEFORE re-enabling Animate script
 			-- (Animate restarts and captures humanoid.WalkSpeed as baseWalkSpeed)
-			if savedWalkSpeed then
-				humanoid.WalkSpeed = savedWalkSpeed
-			end
+			local remembered = character:GetAttribute("BaseWalkSpeed")
+			local exitSpeed = (savedWalkSpeed and savedWalkSpeed > 0) and savedWalkSpeed or ((remembered and remembered > 0) and remembered or 16)
+			humanoid.WalkSpeed = exitSpeed
+			-- leaving water must never leave a lock behind
+			character:SetAttribute("MoveLock", false)
+			character:SetAttribute("Roaring", false)
 
 			-- Re-enable default Animate script
 			local animateScript = character:FindFirstChild("Animate")

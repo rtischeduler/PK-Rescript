@@ -59,24 +59,85 @@ task.delay(particleDuration, function()
     end
 end)
 
--- Process Crater: anchor in workspace, keep for 10 seconds
 local crater = wave:FindFirstChild("Crater")
 if crater then
-    -- Detach crater from the wave so it persists independently in workspace
-    crater.Parent = workspace
-
-    -- Anchor crater parts (no explosion, no launching)
-    -- Keep crater parts invisible (Transparency stays at 1 from template)
+    local parts = {}
+    if crater:IsA("BasePart") then
+        table.insert(parts, crater)
+    end
     for _, desc in ipairs(crater:GetDescendants()) do
         if desc:IsA("BasePart") then
-            desc.Anchored = true
-            desc.CanCollide = false
-            desc.AssemblyLinearVelocity = Vector3.zero
-            desc.AssemblyAngularVelocity = Vector3.zero
+            table.insert(parts, desc)
+        end
+    end
+    for _, desc in ipairs(wave:GetDescendants()) do
+        if desc.Name ~= "DeathWaveWeld" and (desc:IsA("JointInstance") or desc:IsA("WeldConstraint")) then
+            desc:Destroy()
         end
     end
 
-    -- Clean up crater after 10 seconds
+    local character = wave.Parent
+    crater.Parent = workspace
+
+    local center = Vector3.zero
+    local lowest, highest = math.huge, -math.huge
+    for _, part in ipairs(parts) do
+        part.Anchored = true
+        part.CanCollide = false
+        part.CanQuery = false
+        part.AssemblyLinearVelocity = Vector3.zero
+        part.AssemblyAngularVelocity = Vector3.zero
+        center += part.Position
+        local half = part.Size.Y / 2
+        lowest = math.min(lowest, part.Position.Y - half)
+        highest = math.max(highest, part.Position.Y + half)
+    end
+
+    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+    if #parts > 0 and rootPart then
+        center /= #parts
+        local ignored = { wave, crater, character }
+        for _, model in ipairs(workspace:GetChildren()) do
+            if model:FindFirstChildOfClass("Humanoid") then
+                table.insert(ignored, model)
+            end
+        end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local origin = Vector3.new(wave.Position.X, rootPart.Position.Y, wave.Position.Z)
+        local hit
+        for _ = 1, 10 do
+            params.FilterDescendantsInstances = ignored
+            hit = workspace:Raycast(origin, Vector3.new(0, -1000, 0), params)
+            if not hit or hit.Instance:IsA("Terrain") or hit.Instance.Transparency < 1 then
+                break
+            end
+            table.insert(ignored, hit.Instance)
+        end
+        if hit then
+            local height = highest - lowest
+            local offset = Vector3.new(
+                origin.X - center.X,
+                hit.Position.Y - (lowest + height * 0.25),
+                origin.Z - center.Z
+            )
+            for _, part in ipairs(parts) do
+                part.CFrame += offset
+            end
+        end
+    end
+
+    for _, part in ipairs(parts) do
+        part.Transparency = 0
+    end
+
+    task.delay(9, function()
+        for _, part in ipairs(parts) do
+            if part.Parent then
+                TweenService:Create(part, TweenInfo.new(1), { Transparency = 1 }):Play()
+            end
+        end
+    end)
     Debris:AddItem(crater, 10)
 end
 

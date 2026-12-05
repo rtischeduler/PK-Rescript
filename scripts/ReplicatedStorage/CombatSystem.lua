@@ -573,6 +573,7 @@ local function cancelCurrentAttack(character)
 	end
 
 	targetState.cancelAttack = true
+	character:SetAttribute("MoveLock", false)
 
 	if targetState.attackTrack and targetState.attackTrack.IsPlaying then
 		targetState.attackTrack:Stop(0.1)
@@ -693,6 +694,7 @@ end
 ----------------------------------------------------------------
 
 local function applyStun(character, attackerChar, stunDuration)
+	if character then character:SetAttribute("MoveLock", false) end
 	local now = tick()
 	local stunTime = stunDuration or 1.2
 
@@ -1390,6 +1392,16 @@ local function setGrabbed(targetChar, value)
 		return
 	end
 
+	-- A roaring kaiju cannot be grabbed: grabbing stops every animation track, which would cut the roar short.
+	if value then
+		local grabTargetPlayer = Players:GetPlayerFromCharacter(targetChar)
+		local grabTargetState = grabTargetPlayer and playerState[grabTargetPlayer.UserId]
+		if grabTargetState and grabTargetState.isRoaring then
+			return
+		end
+		targetChar:SetAttribute("MoveLock", false)
+	end
+
 	local aspects = targetChar:FindFirstChild("Aspects")
 	local stun = aspects and aspects:FindFirstChild("Stun")
 	local grabbed = stun and stun:FindFirstChild("Grabbed")
@@ -1503,6 +1515,7 @@ setKnockdown = function(targetChar, value)
 				return
 			end
 		end
+		targetChar:SetAttribute("MoveLock", false)
 	end
 
 	local aspects = targetChar:FindFirstChild("Aspects")
@@ -1624,6 +1637,8 @@ local function onCharacterAdded(character)
 		if resetState then
 			resetState.isRaging = false
 			resetState.isRoaring = false
+			character:SetAttribute("Roaring", false)
+			character:SetAttribute("MoveLock", false)
 			resetState.isBusy = false
 			resetState.isStunned = false
 			resetState.isBlocking = false
@@ -1683,6 +1698,21 @@ local function onCharacterAdded(character)
 			track.Priority = Enum.AnimationPriority.Action
 			track.Looped = true
 			track:Play()
+			local function holdLastPose()
+				local lastPosition = 0
+				while character.Parent and track.IsPlaying do
+					local length = track.Length
+					local position = track.TimePosition
+					if length > 0 and (position >= length - 0.2 or position < lastPosition) then
+						track:AdjustSpeed(0)
+						track.TimePosition = math.max(length - 0.1, 0)
+						break
+					end
+					lastPosition = position
+					task.wait()
+				end
+			end
+			task.spawn(holdLastPose)
 			task.spawn(function()
 				local length = track.Length
 				local attempts = 0
@@ -1724,8 +1754,7 @@ local function onCharacterAdded(character)
 
 							deathWaveClone.Parent = character
 						end
-						if track.TimePosition >= length - 0.1 then
-							track.Looped = false
+						if deathWaveSpawned or track.Speed == 0 then
 							break
 						end
 						task.wait()
@@ -1760,8 +1789,6 @@ local function onCharacterAdded(character)
 
 						deathWaveClone.Parent = character
 					end
-					task.wait(1)
-					track.Looped = false
 				end
 			end)
 		end

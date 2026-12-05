@@ -106,14 +106,9 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 
-		-- If stamina hits 0 while sprinting, force stop sprint on server
-		-- by setting WalkSpeed to base (server-authoritative)
-		if stamina.Value <= 0 and isSprinting then
-			local humanoid = character:FindFirstChildOfClass("Humanoid")
-			if humanoid then
-				humanoid.WalkSpeed = BASE_WALK_SPEED
-			end
-		end
+		-- Sprint cut-off at 0 stamina is handled by the client Animate script (exhaustion lockout that
+		-- lasts until stamina recovers). The server no longer overwrites WalkSpeed here, because that
+		-- fought the client's sprint speed every frame and caused the stutter.
 	end
 end)
 

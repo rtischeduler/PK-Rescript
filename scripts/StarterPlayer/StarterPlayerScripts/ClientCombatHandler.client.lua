@@ -24,6 +24,7 @@ local knockbackSavedWalkSpeed = nil
 KnockbackEvent.OnClientEvent:Connect(function(pushDir, horizontalForce, verticalForce)
 	local character = player.Character
 	if not character then return end
+	if character:GetAttribute("Roaring") then return end -- roar cannot be pushed
 
 	local hrp = character:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end
@@ -105,6 +106,7 @@ end)
 local function applyLookAt(attackerPosition)
 	local character = player.Character
 	if not character then return end
+	if character:GetAttribute("Roaring") then return end -- roar cannot be turned
 
 	local hrp = character:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end

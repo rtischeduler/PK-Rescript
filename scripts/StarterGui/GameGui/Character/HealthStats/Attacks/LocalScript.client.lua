@@ -189,6 +189,7 @@ for _, v in pairs(script.Parent:GetChildren()) do
 			-- Block has no cooldown — it's togglable
 			if EventName == "Block" then
 				isBlocking = not isBlocking
+				if isBlocking then character:SetAttribute("BlockPredictUntil", workspace:GetServerTimeNow() + 0.5) end
 				return
 			end
 			-- Dont let user press again until finished for 5 seconds
@@ -285,6 +286,7 @@ function ButtonEffect(button)
 				-- Block has no cooldown — it's togglable
 				if EventName == "Block" then
 					isBlocking = not isBlocking
+					if isBlocking then character:SetAttribute("BlockPredictUntil", workspace:GetServerTimeNow() + 0.5) end
 					return
 				end
 				-- Dont let user press again until finished for 5 seconds
