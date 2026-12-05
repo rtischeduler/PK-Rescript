@@ -26,10 +26,29 @@ local sprintAnimation = animationsFolder:WaitForChild("Sprint")
 local sprintSpeedValue = animationsFolder:FindFirstChild("SprintSpeed")
 local walkSpeedValue = animationsFolder:FindFirstChild("WalkSpeed")
 
--- Store base walk speed (humanoid's WalkSpeed at spawn, or WalkSpeed NumberValue if valid)
-local baseWalkSpeed = humanoid.WalkSpeed
-if walkSpeedValue and walkSpeedValue.Value > 0 then
-	baseWalkSpeed = walkSpeedValue.Value
+-- Store base walk speed.
+-- This script restarts every time SwimSystem re-enables it (leaving water), and at that moment
+-- humanoid.WalkSpeed can be 0 (lock/stun) or sprint speed. Capturing that as the base made the
+-- player permanently immobile or let "forced walk" (block/beam) stay at sprint speed.
+-- So the base is validated and remembered on the character (BaseWalkSpeed attribute) across restarts.
+local DEFAULT_WALK_SPEED = 16
+local baseWalkSpeed
+do
+	local remembered = character:GetAttribute("BaseWalkSpeed")
+	if walkSpeedValue and walkSpeedValue.Value > 0 then
+		baseWalkSpeed = walkSpeedValue.Value
+	elseif remembered and remembered > 0 then
+		baseWalkSpeed = remembered
+	elseif humanoid.WalkSpeed > 0 then
+		baseWalkSpeed = humanoid.WalkSpeed
+	else
+		baseWalkSpeed = DEFAULT_WALK_SPEED
+	end
+	-- A base that is not below the sprint speed is a captured sprint speed, not a walk speed
+	if sprintSpeedValue and sprintSpeedValue.Value > 0 and baseWalkSpeed >= sprintSpeedValue.Value then
+		baseWalkSpeed = (remembered and remembered > 0 and remembered < sprintSpeedValue.Value) and remembered or DEFAULT_WALK_SPEED
+	end
+	character:SetAttribute("BaseWalkSpeed", baseWalkSpeed)
 end
 
 -- Sprint speed from NumberValue, fallback to 2.5x base walk speed
@@ -104,12 +123,21 @@ local function isSprinting()
 end
 
 local lockSince = nil
+local roarSince = nil
+local stunSince = nil
+local zeroSince = nil
+local platformSince = nil
+local ROAR_LOCK_MAX = 6   -- safety caps (seconds) so a stuck flag can never freeze movement forever
+local STUN_MAX = 15
+local STUCK_ZERO_TIME = 1 -- WalkSpeed at 0 with no valid reason for this long gets repaired
+local EXHAUST_RATIO = 0.02
 local MOVE_LOCK_MAX = 12 -- safety cap (seconds) so a missed unlock can never freeze the player
 
 -- Update animations every frame
 local function updateAnimations(dt)
 	-- ROAR LOCK: no walking or running at all while roaring (server sets the Roaring attribute)
-	if character:GetAttribute("Roaring") then
+	if character:GetAttribute("Roaring") then roarSince = roarSince or tick() else roarSince = nil end
+	if roarSince and tick() - roarSince < ROAR_LOCK_MAX then
 		humanoid.WalkSpeed = 0
 		lastSprinting = false
 		camera.FieldOfView = camera.FieldOfView + (NORMAL_FOV - camera.FieldOfView) * math.clamp(FOV_LERP_SPEED * dt, 0, 1)
@@ -156,6 +184,24 @@ local function updateAnimations(dt)
 		end
 	end
 	local isSwimmingNow = character:GetAttribute("IsSwimming")
+
+	-- RAN DRY: isSprinting() is already false at 0 stamina, so the lockout below never triggered and sprint
+	-- came back for a split second as soon as stamina regenerated to 1. Latch the lockout the moment sprint
+	-- is wanted with no stamina, toggle the sprint input off, and keep it off until stamina recovers.
+	do
+		local wantsSprint = isShiftHeld or (runningValue and runningValue.Value == true)
+		if wantsSprint and not staminaExhausted and getStaminaRatio() <= EXHAUST_RATIO then
+			staminaExhausted = true
+			isShiftHeld = false
+			if runningValue and runningValue.Value == true then
+				-- mobile sprint is a server-side toggle: toggle it back off
+				local serverFolder = workspace:FindFirstChild("Server")
+				local sprintRemote = serverFolder and serverFolder:FindFirstChild("Sprint")
+				if sprintRemote then pcall(function() sprintRemote:FireServer() end) end
+			end
+		end
+	end
+
 	local sprinting = not forcedWalk and not isSwimmingNow and isSprinting()
 	
 	-- Stamina exhaustion lockout logic
@@ -198,11 +244,44 @@ local function updateAnimations(dt)
 	local knockdownVal = stunFolder and stunFolder:FindFirstChild("Knockdown")
 	local grabbedVal = stunFolder and stunFolder:FindFirstChild("Grabbed")
 	local isStunned = (stunnedVal and stunnedVal.Value) or (knockdownVal and knockdownVal.Value) or (grabbedVal and grabbedVal.Value)
+	-- Safety cap: a stun/knockdown/grab flag stuck on can never freeze the player forever
+	if isStunned then
+		stunSince = stunSince or tick()
+		if tick() - stunSince > STUN_MAX then isStunned = false end
+	else
+		stunSince = nil
+	end
 	if not forcedWalk and not character:GetAttribute("RageActive") and not isStunned and not isSwimmingNow then
 		local expectedSpeed = sprinting and sprintSpeed or baseWalkSpeed
 		if humanoid.WalkSpeed ~= expectedSpeed then
 			humanoid.WalkSpeed = expectedSpeed
 		end
+	end
+
+	-- WATCHDOG: if nothing legitimate (lock, roar, stun, swim) explains a WalkSpeed of 0 (or a stuck
+	-- PlatformStand), repair it instead of leaving the player unable to move forever.
+	if not isStunned and not isSwimmingNow and humanoid.Health > 0 then
+		if humanoid.WalkSpeed <= 0 then
+			zeroSince = zeroSince or tick()
+			if tick() - zeroSince > STUCK_ZERO_TIME then
+				humanoid.WalkSpeed = baseWalkSpeed
+				zeroSince = nil
+			end
+		else
+			zeroSince = nil
+		end
+		if humanoid.PlatformStand then
+			platformSince = platformSince or tick()
+			if tick() - platformSince > STUCK_ZERO_TIME then
+				humanoid.PlatformStand = false
+				platformSince = nil
+			end
+		else
+			platformSince = nil
+		end
+	else
+		zeroSince = nil
+		platformSince = nil
 	end
 	
 	-- Smoothly lerp camera FOV: only increase when actually moving AND sprinting
