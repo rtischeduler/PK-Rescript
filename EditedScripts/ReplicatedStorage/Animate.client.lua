@@ -104,6 +104,9 @@ local function isSprinting()
 	return (isShiftHeld or (runningValue and runningValue.Value == true)) and getStaminaRatio() > 0
 end
 
+local lockSince = nil
+local MOVE_LOCK_MAX = 12 -- safety cap (seconds) so a missed unlock can never freeze the player
+
 -- Update animations every frame
 local function updateAnimations(dt)
 	-- ROAR LOCK: no walking or running at all while roaring (server sets the Roaring attribute)
@@ -118,6 +121,23 @@ local function updateAnimations(dt)
 	end
 	if currentAnimState == "roaring" then
 		currentAnimState = "none"
+	end
+
+	-- ATTACK MOVE LOCK: no walking/running while an attack is in progress (server sets MoveLock).
+	-- The attack's own forward movement is a CFrame move, so it is unaffected by this.
+	if character:GetAttribute("MoveLock") then
+		lockSince = lockSince or tick()
+		if tick() - lockSince < MOVE_LOCK_MAX then
+			humanoid.WalkSpeed = 0
+			lastSprinting = false
+			if walkTrack.IsPlaying then walkTrack:Stop(FADE_OUT) end
+			if sprintTrack.IsPlaying then sprintTrack:Stop(FADE_OUT) end
+			if not idleTrack.IsPlaying then idleTrack:Play(FADE_IN) end
+			currentAnimState = "idle"
+			return
+		end
+	else
+		lockSince = nil
 	end
 
 	local isMoving = humanoid.MoveDirection.Magnitude > 0

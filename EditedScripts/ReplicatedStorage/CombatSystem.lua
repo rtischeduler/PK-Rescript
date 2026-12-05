@@ -573,6 +573,7 @@ local function cancelCurrentAttack(character)
 	end
 
 	targetState.cancelAttack = true
+	character:SetAttribute("MoveLock", false)
 
 	if targetState.attackTrack and targetState.attackTrack.IsPlaying then
 		targetState.attackTrack:Stop(0.1)
@@ -693,6 +694,7 @@ end
 ----------------------------------------------------------------
 
 local function applyStun(character, attackerChar, stunDuration)
+	if character then character:SetAttribute("MoveLock", false) end
 	local now = tick()
 	local stunTime = stunDuration or 1.2
 
@@ -1397,6 +1399,7 @@ local function setGrabbed(targetChar, value)
 		if grabTargetState and grabTargetState.isRoaring then
 			return
 		end
+		targetChar:SetAttribute("MoveLock", false)
 	end
 
 	local aspects = targetChar:FindFirstChild("Aspects")
@@ -1512,6 +1515,7 @@ setKnockdown = function(targetChar, value)
 				return
 			end
 		end
+		targetChar:SetAttribute("MoveLock", false)
 	end
 
 	local aspects = targetChar:FindFirstChild("Aspects")
@@ -1634,6 +1638,7 @@ local function onCharacterAdded(character)
 			resetState.isRaging = false
 			resetState.isRoaring = false
 			character:SetAttribute("Roaring", false)
+			character:SetAttribute("MoveLock", false)
 			resetState.isBusy = false
 			resetState.isStunned = false
 			resetState.isBlocking = false
