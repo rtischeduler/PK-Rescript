@@ -1698,6 +1698,21 @@ local function onCharacterAdded(character)
 			track.Priority = Enum.AnimationPriority.Action
 			track.Looped = true
 			track:Play()
+			local function holdLastPose()
+				local lastPosition = 0
+				while character.Parent and track.IsPlaying do
+					local length = track.Length
+					local position = track.TimePosition
+					if length > 0 and (position >= length - 0.2 or position < lastPosition) then
+						track:AdjustSpeed(0)
+						track.TimePosition = math.max(length - 0.1, 0)
+						break
+					end
+					lastPosition = position
+					task.wait()
+				end
+			end
+			task.spawn(holdLastPose)
 			task.spawn(function()
 				local length = track.Length
 				local attempts = 0
@@ -1739,8 +1754,7 @@ local function onCharacterAdded(character)
 
 							deathWaveClone.Parent = character
 						end
-						if track.TimePosition >= length - 0.1 then
-							track.Looped = false
+						if deathWaveSpawned or track.Speed == 0 then
 							break
 						end
 						task.wait()
@@ -1775,8 +1789,6 @@ local function onCharacterAdded(character)
 
 						deathWaveClone.Parent = character
 					end
-					task.wait(1)
-					track.Looped = false
 				end
 			end)
 		end

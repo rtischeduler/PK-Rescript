@@ -10,3 +10,4 @@ ServerScriptService/StaminaManager.server.lua
 StarterGui/GameGui/Character/HealthStats/Attacks/LocalScript.client.lua
 StarterPlayer/StarterPlayerScripts/SwimSystem.client.lua
 StarterGui/GameGui/LockOn/LockOnNew.client.lua
+Lighting/Assets/Effects/WaveEffects/DeathWave/Tween.server.lua
