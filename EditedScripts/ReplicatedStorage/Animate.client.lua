@@ -93,7 +93,6 @@ end)
 UserInputService.InputEnded:Connect(function(input, gameProcessed)
 	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
 		isShiftHeld = false
-		staminaExhausted = false  -- releasing shift resets exhaustion lockout
 	end
 end)
 
@@ -144,6 +143,18 @@ local function updateAnimations(dt)
 	local forcedWalk = false
 	local fwVal = character:FindFirstChild("ForceWalk")
 	if fwVal then forcedWalk = fwVal.Value end
+	-- Blocking always forces walk. Read the replicated Defense.Blocking value directly (not only ForceWalk),
+	-- plus a short client-side prediction window set when the block key is pressed, so there is no
+	-- sprint "grace" while the server's block state is still replicating.
+	do
+		local bAspects = character:FindFirstChild("Aspects")
+		local bDefense = bAspects and bAspects:FindFirstChild("Defense")
+		local bVal = bDefense and bDefense:FindFirstChild("Blocking")
+		local predictUntil = character:GetAttribute("BlockPredictUntil")
+		if (bVal and bVal.Value) or (predictUntil and workspace:GetServerTimeNow() < predictUntil) then
+			forcedWalk = true
+		end
+	end
 	local isSwimmingNow = character:GetAttribute("IsSwimming")
 	local sprinting = not forcedWalk and not isSwimmingNow and isSprinting()
 	
@@ -153,6 +164,7 @@ local function updateAnimations(dt)
 		-- Ran out of stamina while sprinting: lock out sprinting until recovery
 		staminaExhausted = true
 		sprinting = false
+		isShiftHeld = false -- sprint toggles off; Shift must be pressed again after stamina recovers
 	elseif staminaExhausted and staminaRatio >= STAMINA_RECOVER_THRESHOLD then
 		-- Recovered enough stamina to sprint again
 		staminaExhausted = false

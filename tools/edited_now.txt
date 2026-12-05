@@ -6,3 +6,5 @@ ReplicatedStorage/Animations/TitanusGodzilla/Animations/Event/attacksystem_new.s
 ReplicatedStorage/CombatSystem.lua
 ServerScriptService/MaterialFootstep.server.lua
 StarterPlayer/StarterPlayerScripts/ClientCombatHandler.client.lua
+ServerScriptService/StaminaManager.server.lua
+StarterGui/GameGui/Character/HealthStats/Attacks/LocalScript.client.lua
