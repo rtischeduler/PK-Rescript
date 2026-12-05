@@ -1,7 +1,8 @@
-ReplicatedStorage/Animations/Gigan/Animations/Event/attacksystem_new.server.lua
-ReplicatedStorage/Animations/TitanusGodzilla/Animations/Event/attacksystem_new.server.lua
-ReplicatedStorage/Animations/MechaGodzilla2021/Animations/Event/attacksystem_new.server.lua
-ReplicatedStorage/Animations/Godzilla2000/Animations/Event/attacksystem_new.server.lua
-ReplicatedStorage/CombatSystem.lua
-StarterPlayer/StarterPlayerScripts/ClientCombatHandler.client.lua
 ReplicatedStorage/Animate.client.lua
+ReplicatedStorage/Animations/Gigan/Animations/Event/attacksystem_new.server.lua
+ReplicatedStorage/Animations/Godzilla2000/Animations/Event/attacksystem_new.server.lua
+ReplicatedStorage/Animations/MechaGodzilla2021/Animations/Event/attacksystem_new.server.lua
+ReplicatedStorage/Animations/TitanusGodzilla/Animations/Event/attacksystem_new.server.lua
+ReplicatedStorage/CombatSystem.lua
+ServerScriptService/MaterialFootstep.server.lua
+StarterPlayer/StarterPlayerScripts/ClientCombatHandler.client.lua

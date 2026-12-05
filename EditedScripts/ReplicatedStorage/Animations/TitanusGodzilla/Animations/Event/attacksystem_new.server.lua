@@ -775,6 +775,7 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 		if hrp and humanoid then
 			local originalWalkSpeed = humanoid.WalkSpeed
 			humanoid.WalkSpeed = 0
+			character:SetAttribute("MoveLock", true) -- client Animate holds speed at 0 (walk lock until the dash)
 
 			task.delay(SP1_START_DELAY, function()
 				if not character or not hrp or not hrp.Parent then return end
@@ -807,6 +808,8 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 					return nil
 				end
 
+				-- Fast-paced dash footsteps (sound + step effect), handled by MaterialFootstep
+				character:SetAttribute("DashStepInterval", 0.18)
 				local groundOffset = 3.5
 				local startGround = raycastGroundIgnoreTransparent(hrp.Position, 100, rayParams)
 				if startGround then
@@ -858,6 +861,10 @@ script.Parent.OnServerEvent:Connect(function(player, Type)
 						hrp.Anchored = false
 						hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
 						hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+					end
+					if character then
+						character:SetAttribute("DashStepInterval", nil)
+						character:SetAttribute("MoveLock", false)
 					end
 					state.isBusy = false
 					if AttackEndEvent then AttackEndEvent:FireClient(player, Type) end
