@@ -9,3 +9,4 @@ StarterPlayer/StarterPlayerScripts/ClientCombatHandler.client.lua
 ServerScriptService/StaminaManager.server.lua
 StarterGui/GameGui/Character/HealthStats/Attacks/LocalScript.client.lua
 StarterPlayer/StarterPlayerScripts/SwimSystem.client.lua
+StarterGui/GameGui/LockOn/LockOnNew.client.lua
