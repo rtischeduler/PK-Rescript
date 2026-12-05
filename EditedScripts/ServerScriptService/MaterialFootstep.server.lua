@@ -217,12 +217,18 @@ end
 
 local MIN_PARTICLE_DURATION = 0.25 -- particles stay visible at least this long after landing (does NOT delay lift detection)
 local GROUND_PROXIMITY_MARGIN = 3.0 -- extra studs beyond foot half-height to count as "touching ground"
--- Velocity thresholds in studs/second (frame-rate independent; equal to the old per-frame values at 60 FPS)
-local DESCEND_VELOCITY = -1.8   -- foot must be falling at least this fast to register a landing
-local SETTLE_VELOCITY = -0.6    -- ...and then have (nearly) stopped falling
-local LIFT_VELOCITY = 3.0       -- foot must be rising at least this fast to register a lift
-local MIN_STEP_INTERVAL = 0.1   -- per-foot minimum time between two steps (prevents double triggers)
-local MOVING_SPEED = 2          -- horizontal studs/s that counts as moving even if MoveDirection is zero
+-- STEP DETECTION (height + flatness based)
+-- A step only counts when the foot was clearly LIFTED first (peak height above the ground exceeded
+-- LIFT_HEIGHT_FACTOR * foot height) and then comes back down FLAT onto the ground (close to the ground,
+-- almost no vertical speed). A foot that merely drags along the ground never lifts, so it can't retrigger.
+local PLANT_HEIGHT_FACTOR = 0.12  -- foot counts as planted when its underside is within this * foot height of the ground
+local PLANT_HEIGHT_MIN = 0.4      -- ...but never less than this many studs
+local LIFT_HEIGHT_FACTOR = 0.3    -- foot must have risen at least this * foot height since the last step
+local LIFT_HEIGHT_MIN = 0.9       -- ...and never less than this many studs
+local FLAT_VERTICAL_SPEED = 3     -- studs/s: max vertical speed for the foot to count as flat on the ground
+local RELEASE_FACTOR = 2          -- foot leaves "grounded" once it rises above plant height * this (hysteresis)
+local MIN_STEP_INTERVAL = 0.28    -- per-foot minimum time between two steps
+local MOVING_SPEED = 2            -- horizontal studs/s that counts as moving even if MoveDirection is zero
 
 -- Cancels-safe particle shut-off: a newer step cancels a pending shut-off for that foot
 local function scheduleParticlesOff(state, delaySeconds)
@@ -327,6 +333,7 @@ connection = RunService.Heartbeat:Connect(function(dt)
 				scheduleParticlesOff(state, MIN_PARTICLE_DURATION - (now - state.particleEnableTime))
 				state.phase = "air"
 			end
+			state.peakGap = 0 -- standing still: require a real lift before the next step
 			state.prevY = currentY
 			state.prevVel = 0
 			continue
@@ -335,24 +342,32 @@ connection = RunService.Heartbeat:Connect(function(dt)
 		if state.prevY and dt > 0 then
 			local vel = (currentY - state.prevY) / dt
 
-			-- LANDING: foot was descending, now settled, and we're in "air" phase
-			if state.phase == "air" and state.prevVel < DESCEND_VELOCITY and vel >= SETTLE_VELOCITY
-				and (now - (state.lastStepTime or 0)) >= MIN_STEP_INTERVAL then
-				-- Check if the foot is actually close to the ground
-				local material, groundDistance = castFootToGround(foot)
-				local footReach = foot.Size.Y / 2 + GROUND_PROXIMITY_MARGIN
+			-- Height of the foot's underside above the ground below it
+			local material, groundDistance = castFootToGround(foot)
+			local gap = math.max(0, groundDistance - foot.Size.Y / 2)
+			local plantHeight = math.max(PLANT_HEIGHT_MIN, foot.Size.Y * PLANT_HEIGHT_FACTOR)
+			local liftHeight = math.max(LIFT_HEIGHT_MIN, foot.Size.Y * LIFT_HEIGHT_FACTOR)
 
-				if groundDistance <= footReach then
+			if state.phase == "air" then
+				-- Remember how high the foot has been since the last step
+				if gap > (state.peakGap or 0) then state.peakGap = gap end
+
+				-- LANDING: foot was lifted, is now flat on the ground (low + not moving vertically)
+				if (state.peakGap or 0) >= liftHeight
+					and gap <= plantHeight
+					and math.abs(vel) <= FLAT_VERTICAL_SPEED
+					and (now - (state.lastStepTime or 0)) >= MIN_STEP_INTERVAL then
 					registerStep(state, material, now)
+					state.peakGap = 0
 				end
-			end
 
-			-- LIFT: foot is clearly rising and we're in "grounded" phase.
-			-- Lift detection is never delayed, so fast (sprint) steps are not missed;
-			-- only the particle shut-off waits for the minimum visible time.
-			if state.phase == "grounded" and vel > LIFT_VELOCITY then
-				state.phase = "air"
-				scheduleParticlesOff(state, MIN_PARTICLE_DURATION - (now - state.particleEnableTime))
+			elseif state.phase == "grounded" then
+				-- LIFT: foot has left the ground (hysteresis so a dragging foot doesn't flutter)
+				if gap > plantHeight * RELEASE_FACTOR then
+					state.phase = "air"
+					state.peakGap = gap
+					scheduleParticlesOff(state, MIN_PARTICLE_DURATION - (now - state.particleEnableTime))
+				end
 			end
 
 			state.prevVel = vel
